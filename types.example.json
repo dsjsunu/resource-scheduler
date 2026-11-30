@@ -1,0 +1,50 @@
+﻿{
+  "example": {
+    "slot": "heavy",
+    "mem_mb": 1024,
+    "duration_s": 30,
+    "shape": "example",
+    "inputs": ["{input}"],
+    "outputs": {
+      "result": "{out}/result.txt"
+    },
+    "stages": [
+      {
+        "name": "build",
+        "slot": "light",
+        "mem_mb": 320,
+        "command": ["{python}", "examples/build.py", "{input}", "{out}/stage1.txt"],
+        "output": "{out}/stage1.txt",
+        "verify": "exists"
+      },
+      {
+        "name": "render",
+        "slot": "heavy",
+        "mem_mb": 1024,
+        "command": ["{python}", "examples/render.py", "{out}/stage1.txt", "{out}/result.txt"],
+        "output": "{out}/result.txt",
+        "verify": "exists",
+        "page_pattern": "page (\\d+)/\\d+"
+      }
+    ]
+  },
+  "example-pdf": {
+    "slot": "heavy",
+    "mem_mb": 1024,
+    "shape": "example-pdf",
+    "inputs": ["{input}"],
+    "outputs": {
+      "pdf": "{out}/output.pdf"
+    },
+    "stages": [
+      {
+        "name": "render",
+        "slot": "heavy",
+        "mem_mb": 1024,
+        "command": ["{python}", "examples/render.py", "{input}", "{out}/output.pdf"],
+        "output": "{out}/output.pdf",
+        "verify": "pdf"
+      }
+    ]
+  }
+}
