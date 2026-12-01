@@ -45,6 +45,25 @@ python3 scheduler.py verify-manifest out/demo/demo.job.json
 
 `request` 会自动拉起后台 worker（队列空后自行退出），不需要另开终端守着。
 
+## 内存看板
+
+队列卡在“内存不足”时，用来看清是谁占着内存、关掉谁：
+
+```bash
+pip install psutil
+python dashboard.py            # http://127.0.0.1:8770/
+```
+
+![内存看板](assets/dashboard.png)
+
+- **按应用聚合**：5 个 `chrome.exe` 只算一行，不按进程列。
+- 直接读调度器的 `state.json`，显示队列在等什么、还差多少 MB。
+- 结束一个应用后，worker 在下一轮轮询（5–10 秒）就会自动重试。
+- 保护机制：系统进程（`svchost`、`lsass` 等）、调度器自己的 worker 与运行中的作业、看板自身的祖先链都不可结束；IDE、终端、浏览器内核标“谨慎”。
+- 只监听 `127.0.0.1`；`--no-kill` 开只读模式。
+
+内存条的语义是「总量 = 已用 + 保留地板 + 可分配」，地板是留给系统和你的，不是已用。
+
 ## 定义自己的任务类型
 
 `types.json` 里一个类型就是"一条命令序列 + 怎么判成功"：
