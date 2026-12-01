@@ -424,7 +424,15 @@ def need_mb(job: dict, stage: dict) -> int:
 def pick(state: dict, types: dict):
     counts = slots_in_use(state)
     queued = [j for j in state["jobs"] if j["status"] == "queued"]
-    queued.sort(key=lambda j: (-int(j.get("priority", 50)), j.get("created", "")))
+
+    def order(job):
+        # 手动顺位优先：界面上排过的按 rank 走，其余按优先级与创建时间
+        rank = job.get("rank")
+        if rank is None:
+            return (1, 0, -int(job.get("priority", 50)), job.get("created", ""))
+        return (0, int(rank), -int(job.get("priority", 50)), job.get("created", ""))
+
+    queued.sort(key=order)
     for job in queued:
         spec = types[job["type"]]
         plan = stage_plan(spec, job["params"])
@@ -668,6 +676,21 @@ def cmd_cancel(args, types: dict) -> int:
     return 0
 
 
+def cmd_reorder(args, types: dict) -> int:
+    """Set the queue order explicitly; only queued jobs are touched."""
+    state = load_state()
+    applied = 0
+    for index, job_id in enumerate(args.ids):
+        job = find_job(state, job_id)
+        if job["status"] != "queued":
+            raise SystemExit(f"only queued jobs can be reordered: {job['name']} is {job['status']}")
+        job["rank"] = index
+        applied += 1
+    save_state(state)
+    print(json.dumps({"ok": True, "applied": applied, "order": args.ids}, ensure_ascii=False))
+    return 0
+
+
 def cmd_profiles(args, types: dict) -> int:
     print(json.dumps(read_json(PROFILE_PATH, {}), ensure_ascii=False, indent=2))
     return 0
@@ -722,6 +745,9 @@ def main() -> int:
     ca = sub.add_parser("cancel")
     ca.add_argument("id")
 
+    ro = sub.add_parser("reorder")
+    ro.add_argument("ids", nargs="+")
+
     sub.add_parser("profiles")
     sub.add_parser("start")
 
@@ -744,6 +770,8 @@ def main() -> int:
         return cmd_result(args, types)
     if args.command == "cancel":
         return cmd_cancel(args, types)
+    if args.command == "reorder":
+        return cmd_reorder(args, types)
     if args.command == "profiles":
         return cmd_profiles(args, types)
     if args.command == "estimate":

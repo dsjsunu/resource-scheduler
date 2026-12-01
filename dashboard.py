@@ -58,6 +58,13 @@ def read_json(path: Path, default):
         return default
 
 
+def write_json(path: Path, data) -> None:
+    """原子写：先写临时文件再替换，避免和调度器同时写时读到半份状态。"""
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, path)
+
+
 def memory() -> dict:
     if psutil is None:
         return {"total_mb": 0, "available_mb": 0}
@@ -130,22 +137,36 @@ def apps(limit: int, state: dict) -> list[dict]:
     return rows[:limit]
 
 
+def order_key(job: dict):
+    """和调度器一致的派发顺序：手动 rank 优先，其余按优先级和创建时间。"""
+    rank = job.get("rank")
+    if rank is None:
+        return (1, 0, -int(job.get("priority", 50)), job.get("created", ""))
+    return (0, int(rank), -int(job.get("priority", 50)), job.get("created", ""))
+
+
 def queue(state: dict) -> dict:
     jobs = state.get("jobs", [])
-    active = [job for job in jobs if job.get("status") in ("queued", "running")]
+    running = [job for job in jobs if job.get("status") == "running"]
+    queued = sorted([job for job in jobs if job.get("status") == "queued"], key=order_key)
+
+    def view(job: dict, index: int | None = None) -> dict:
+        return {"id": job.get("id"), "name": job.get("name"), "status": job.get("status"),
+                "stage": job.get("stage_name") or job.get("stage"),
+                "pages": (job.get("live") or {}).get("pages", 0),
+                "peak_mb": (job.get("live") or {}).get("peak_mb", 0),
+                "waiting_for": job.get("waiting_for", ""),
+                "expect_mb": (job.get("expect") or {}).get("peak_mem_mb"),
+                "rank": job.get("rank"), "index": index}
+
     need = 0
-    for job in active:
+    for job in running + queued:
         expect = (job.get("expect") or {}).get("peak_mem_mb") or 0
         need = max(need, int(expect * 1.15) + MEM_FLOOR_MB)
     return {
         "worker": bool(state.get("worker_pid")),
-        "jobs": [{"id": job.get("id"), "name": job.get("name"), "status": job.get("status"),
-                  "stage": job.get("stage_name") or job.get("stage"),
-                  "pages": (job.get("live") or {}).get("pages", 0),
-                  "peak_mb": (job.get("live") or {}).get("peak_mb", 0),
-                  "waiting_for": job.get("waiting_for", ""),
-                  "expect_mb": (job.get("expect") or {}).get("peak_mem_mb")}
-                 for job in active],
+        "running": [view(job) for job in running],
+        "queued": [view(job, i) for i, job in enumerate(queued)],
         "need_mb": need,
     }
 
@@ -178,6 +199,28 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, PAGE.encode("utf-8"), "text/html; charset=utf-8")
 
     def do_POST(self):
+        if self.path.startswith("/api/reorder"):
+            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                payload = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:
+                payload = {}
+            order = [str(x) for x in (payload.get("order") or [])]
+            if not order:
+                self._send(400, b'{"ok": false, "error": "empty order"}', "application/json")
+                return
+            state = read_json(self.state_path, {}) or {}
+            by_id = {job.get("id"): job for job in state.get("jobs", [])}
+            applied = 0
+            for index, job_id in enumerate(order):
+                job = by_id.get(job_id)
+                if job and job.get("status") == "queued":
+                    job["rank"] = index
+                    applied += 1
+            write_json(self.state_path, state)
+            body = json.dumps({"ok": True, "applied": applied}, ensure_ascii=False).encode()
+            self._send(200, body, "application/json; charset=utf-8")
+            return
         if not self.path.startswith("/api/kill"):
             self._send(404, b"{}", "application/json")
             return
@@ -294,6 +337,28 @@ PAGE = r"""<!DOCTYPE html>
   .job .why{font-size:12px;color:var(--rust);margin-top:7px;line-height:1.5}
   .empty{padding:18px 0;color:var(--helper);font-size:12.5px;font-style:italic;
     font-family:var(--serif)}
+  .qrow{display:flex;gap:8px;align-items:flex-start;padding:12px 6px 12px 2px;
+    border-bottom:1px solid var(--line-subtle);cursor:grab}
+  .qrow:last-child{border-bottom:0}
+  .qrow:hover{background:rgba(10,10,11,.03)}
+  .qrow.dragging{opacity:.35}
+  .qrow .idx{font-family:var(--mono);font-size:11px;color:var(--helper);width:16px;
+    text-align:right;flex:0 0 auto;padding-top:2px}
+  .qrow.next .idx{color:var(--ink);font-weight:600}
+  .qrow .grip{color:var(--line);font-size:12px;line-height:1.4;flex:0 0 auto;user-select:none}
+  .qrow .qbody{flex:1;min-width:0}
+  .qrow .name{font-family:var(--serif);font-size:14px;font-weight:600;color:var(--ink);
+    word-break:break-all}
+  .qrow .meta{font-family:var(--mono);font-size:10px;color:var(--helper);margin-top:3px}
+  .qrow .why{font-size:11.5px;color:var(--rust);margin-top:4px}
+  .qrow .qmove{display:flex;flex-direction:column;gap:2px;flex:0 0 auto}
+  .qrow .qmove button{padding:0 6px;line-height:1.3;font-size:9px;border-radius:2px}
+  .qrun{padding:12px 0;border-bottom:1px solid var(--line-subtle)}
+  .qrun .name{font-family:var(--serif);font-size:14px;font-weight:600;color:var(--ink)}
+  .qrun .meta{font-family:var(--mono);font-size:10px;color:var(--green);margin-top:3px}
+  .qhead{display:flex;justify-content:space-between;align-items:baseline;margin-top:14px;
+    font-family:var(--mono);font-size:9px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--helper)}
   table{width:100%;border-collapse:collapse}
   td{padding:11px 0;border-bottom:1px solid var(--line-subtle);vertical-align:middle}
   tr:last-child td{border-bottom:0}
@@ -367,7 +432,7 @@ PAGE = r"""<!DOCTYPE html>
 
   <footer>
     <span>按应用聚合，只显示前 12 名；结束应用后队列会在 5–10 秒内自动重试。</span>
-    <span id="mode"></span>
+    <span><a href="http://127.0.0.1:8771/" style="color:inherit">会话状态 →</a> <span id="mode"></span></span>
   </footer>
 </div>
 
@@ -398,6 +463,7 @@ function bar(total, avail, floor) {
 }
 
 function render(data) {
+  if (typeof DRAGGING !== 'undefined' && DRAGGING) return;  // 拖动时别被自动刷新打断
   const m = data.memory;
   const used = m.total_mb - m.available_mb;
   $('avail').textContent = fmt(m.available_mb);
@@ -407,14 +473,32 @@ function render(data) {
   $('stamp').textContent = `刷新 ${data.time}`;
   $('mode').textContent = data.can_kill ? '' : '只读模式（--no-kill）';
 
-  const jobs = data.queue.jobs || [];
-  $('jobs').innerHTML = jobs.length ? jobs.map((j) => `
-    <div class="job">
+  const running = data.queue.running || [];
+  const queued = data.queue.queued || [];
+  const runHtml = running.map((j) => `
+    <div class="qrun">
       <div class="name">${j.name}</div>
-      <div class="meta">${j.status}${j.stage ? ' · ' + j.stage : ''}${j.pages ? ' · ' + j.pages + ' 页' : ''}${j.peak_mb ? ' · 峰值 ' + j.peak_mb + 'MB' : ''}</div>
-      ${j.waiting_for ? `<div class="why">${j.waiting_for}</div>` : ''}
-      ${j.expect_mb ? `<div class="meta">预期峰值 ${j.expect_mb}MB</div>` : ''}
-    </div>`).join('') : '<div class="empty">队列空闲，没有等待中的任务。</div>';
+      <div class="meta">正在跑 · ${j.stage || ''}${j.pages ? ' · ' + j.pages + ' 页' : ''}${j.peak_mb ? ' · 峰值 ' + j.peak_mb + 'MB' : ''}</div>
+    </div>`).join('');
+  const queuedHtml = queued.length ? `
+    <div class="qhead"><span>等待指派</span><span>拖动或点箭头改顺序</span></div>
+    ${queued.map((j) => `
+      <div class="qrow ${j.index === 0 ? 'next' : ''}" draggable="true" data-id="${j.id}">
+        <span class="idx">${j.index + 1}</span>
+        <span class="grip">⠿</span>
+        <div class="qbody">
+          <div class="name">${j.name}</div>
+          <div class="meta">${j.status}${j.stage ? ' · ' + j.stage : ''}${j.expect_mb ? ' · 预期 ' + j.expect_mb + 'MB' : ''}</div>
+          ${j.waiting_for ? `<div class="why">${j.waiting_for}</div>` : ''}
+        </div>
+        <div class="qmove">
+          <button class="up" data-id="${j.id}" ${j.index === 0 ? 'disabled' : ''}>▲</button>
+          <button class="down" data-id="${j.id}" ${j.index === queued.length - 1 ? 'disabled' : ''}>▼</button>
+        </div>
+      </div>`).join('')}` : '';
+  $('jobs').innerHTML = (runHtml + queuedHtml)
+    || '<div class="empty">队列空闲，没有等待中的任务。</div>';
+  bindQueue();
 
   const top = Math.max(1, ...data.apps.map((a) => a.mb));
   $('rows').innerHTML = data.apps.map((a) => {
@@ -462,6 +546,56 @@ $('cOk').onclick = async () => {
   pending = null;
   setTimeout(tick, 800);
 };
+
+let DRAGGING = false;
+
+function queueIds() {
+  return [...document.querySelectorAll('#jobs .qrow')].map((row) => row.dataset.id);
+}
+
+async function commitOrder(ids) {
+  DRAGGING = false;
+  await fetch('/api/reorder', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ order: ids })
+  });
+  setTimeout(tick, 400);
+}
+
+function bindQueue() {
+  const rows = [...document.querySelectorAll('#jobs .qrow')];
+  rows.forEach((row) => {
+    row.ondragstart = (e) => {
+      DRAGGING = true;
+      row.classList.add('dragging');
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', row.dataset.id);
+    };
+    row.ondragend = () => { row.classList.remove('dragging'); DRAGGING = false; };
+    row.ondragover = (e) => {
+      e.preventDefault();
+      const box = row.getBoundingClientRect();
+      const after = (e.clientY - box.top) > box.height / 2;
+      const dragged = document.querySelector('.qrow.dragging');
+      if (!dragged || dragged === row) return;
+      row.parentNode.insertBefore(dragged, after ? row.nextSibling : row);
+    };
+    row.ondrop = (e) => { e.preventDefault(); commitOrder(queueIds()); };
+  });
+
+  document.querySelectorAll('#jobs .qmove button').forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const ids = queueIds();
+      const at = ids.indexOf(btn.dataset.id);
+      const to = btn.classList.contains('up') ? at - 1 : at + 1;
+      if (at < 0 || to < 0 || to >= ids.length) return;
+      [ids[at], ids[to]] = [ids[to], ids[at]];
+      commitOrder(ids);
+    };
+  });
+}
 
 tick();
 setInterval(tick, 2500);
