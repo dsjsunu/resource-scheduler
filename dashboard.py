@@ -198,7 +198,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         state = read_json(self.state_path, {})
         protected = scheduler_pids(state)
-        target = next((row for row in apps(60, state) if row["key"] == key), None)
+        # 结束请求不受"只显示前 N 名"的限制：按 key 在全量进程里找
+        target = next((row for row in apps(10000, state) if row["key"] == key), None)
         if target is None:
             self._send(404, json.dumps({"ok": False, "error": "进程已退出"}).encode(),
                        "application/json; charset=utf-8")
