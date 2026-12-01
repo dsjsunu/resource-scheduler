@@ -38,7 +38,7 @@ MEM_FLOOR_MB = int(os.environ.get("SCHED_MEM_FLOOR_MB", os.environ.get("DSH_SCHE
 BLOCKED = {
     "system", "idle", "registry", "memory compression", "csrss", "wininit", "winlogon",
     "services", "lsass", "smss", "dwm", "fontdrvhost", "svchost", "msmpeng", "sppsvc",
-    "audiodg", "wmiprvse", "searchhost", "shellexperiencehost", "startmenuexperiencehost",
+    "audiodg", "wmiprvse", "memcompression", "secure system", "system idle process", "searchhost", "shellexperiencehost", "startmenuexperiencehost",
     "textinputhost", "securityhealthservice", "lsaiso", "nissrv", "deepseek harness",
 }
 # 结束这些可能丢未保存内容，或会打断正在跑的调度任务
@@ -244,72 +244,97 @@ PAGE = r"""<!DOCTYPE html>
 <title>调度器 · 内存看板</title>
 <style>
   :root{
-    --bg:#f7f7f5; --card:#fff; --line:#e3e1dc; --ink:#111; --dim:#6b6760;
-    --accent:#002FA7; --warn:#b4552c; --ok:#2e6b4f; --bar:#e9e7e2;
+    --paper:#f1efea; --paper-2:#e8e5de; --ink:#0a0a0b;
+    --body:#2c2b2c; --helper:#68625a;
+    --line:#b7b5b2; --line-subtle:#d1cfcb; --strong:#7e7d7b;
+    --accent:#111111; --accent-soft:#d8d2c6; --rust:#7a3f22;
+    --serif:'Source Serif 4','Noto Serif SC','Songti SC','STSong',Georgia,serif;
+    --display:'Playfair Display','Noto Serif SC','Songti SC',serif;
+    --sans:'Noto Sans SC','PingFang SC','Microsoft YaHei',system-ui,sans-serif;
+    --mono:'IBM Plex Mono',ui-monospace,'SF Mono',Menlo,monospace;
   }
   *{box-sizing:border-box}
-  body{margin:0;background:var(--bg);color:var(--ink);
-    font-family:"Inter","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
-    font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:1080px;margin:0 auto;padding:40px 24px 64px}
-  header{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:26px}
-  h1{margin:0;font-size:19px;letter-spacing:.02em;font-weight:650}
-  .stamp{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
-  .big{display:grid;grid-template-columns:auto 1fr;gap:36px;align-items:end;
-    background:var(--card);border:1px solid var(--line);border-radius:14px;padding:26px 28px;margin-bottom:18px}
-  .num{font-size:56px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.02em}
-  .num small{font-size:16px;font-weight:500;color:var(--dim);margin-left:6px;letter-spacing:0}
-  .sub{color:var(--dim);font-size:12.5px;margin-top:10px}
+  body{margin:0;background:var(--paper);color:var(--body);font-family:var(--sans);
+    font-size:14px;line-height:1.55;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:1040px;margin:0 auto;padding:56px 28px 80px}
+  header{display:flex;align-items:flex-end;justify-content:space-between;
+    padding-bottom:14px;border-bottom:3px double var(--line);margin-bottom:38px}
+  .eyebrow{font-family:var(--mono);font-size:9.5px;letter-spacing:.34em;text-transform:uppercase;
+    color:var(--helper)}
+  h1{font-family:var(--display);font-size:31px;font-weight:600;letter-spacing:.01em;
+    margin:10px 0 0;color:var(--ink)}
+  .stamp{font-family:var(--mono);font-size:11px;color:var(--helper);font-variant-numeric:tabular-nums}
+  .big{display:grid;grid-template-columns:auto 1fr;gap:44px;align-items:end;margin-bottom:40px}
+  .num{font-family:var(--display);font-size:64px;line-height:.94;letter-spacing:-.02em;color:var(--ink);
+    font-variant-numeric:tabular-nums}
+  .num small{font-family:var(--sans);font-size:11px;font-weight:500;letter-spacing:.2em;
+    text-transform:uppercase;color:var(--helper);margin-left:10px}
+  .sub{font-family:var(--mono);font-size:11.5px;color:var(--helper);margin-top:12px;
+    font-variant-numeric:tabular-nums}
   .meter{width:100%}
-  .track{height:10px;border-radius:6px;background:var(--bar);overflow:hidden;display:flex}
+  .track{height:8px;background:var(--paper-2);border:1px solid var(--line-subtle);
+    overflow:hidden;display:flex}
   .seg{height:100%;flex:0 0 auto}
-  .seg.others{background:#b9b4aa}
-  .seg.floor{background:#dcd8d0}
-  .seg.ours{background:var(--accent)}
-  .legend{display:flex;gap:18px;margin-top:10px;font-size:11.5px;color:var(--dim);flex-wrap:wrap}
-  .dot{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:1px}
-  .cols{display:grid;grid-template-columns:340px 1fr;gap:18px}
-  @media (max-width:820px){.cols{grid-template-columns:1fr}.big{grid-template-columns:1fr;gap:18px}}
-  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;overflow:hidden}
-  .card h2{margin:0;padding:16px 20px;font-size:12px;letter-spacing:.14em;text-transform:uppercase;
-    color:var(--dim);font-weight:600;border-bottom:1px solid var(--line);font-family:ui-monospace,monospace}
-  .job{padding:16px 20px;border-bottom:1px solid var(--line)}
+  .seg.others{background:var(--ink)}
+  .seg.floor{background:var(--accent-soft)}
+  .legend{display:flex;gap:20px;margin-top:11px;font-size:11px;color:var(--helper);flex-wrap:wrap}
+  .dot{display:inline-block;width:7px;height:7px;margin-right:6px;vertical-align:1px}
+  .cols{display:grid;grid-template-columns:320px 1fr;gap:48px}
+  @media (max-width:820px){.cols{grid-template-columns:1fr;gap:34px}.big{grid-template-columns:1fr;gap:20px}}
+  .card{background:transparent}
+  .card h2{margin:0;padding:0 0 10px;border-bottom:1px solid var(--line);
+    font-family:var(--mono);font-size:9.5px;letter-spacing:.3em;text-transform:uppercase;
+    color:var(--helper);font-weight:500}
+  .job{padding:15px 0;border-bottom:1px solid var(--line-subtle)}
   .job:last-child{border-bottom:0}
-  .job .name{font-weight:600;margin-bottom:4px;word-break:break-all}
-  .job .why{color:var(--warn);font-size:12.5px;margin-top:6px}
-  .job .meta{color:var(--dim);font-size:12px;font-variant-numeric:tabular-nums}
-  .empty{padding:22px 20px;color:var(--dim);font-size:13px}
+  .job .name{font-family:var(--serif);font-size:15px;font-weight:600;color:var(--ink);
+    margin-bottom:3px;word-break:break-all}
+  .job .meta{font-family:var(--mono);font-size:10.5px;color:var(--helper);
+    font-variant-numeric:tabular-nums;margin-top:5px}
+  .job .why{font-size:12px;color:var(--rust);margin-top:7px;line-height:1.5}
+  .empty{padding:18px 0;color:var(--helper);font-size:12.5px;font-style:italic;
+    font-family:var(--serif)}
   table{width:100%;border-collapse:collapse}
-  td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:middle}
+  td{padding:11px 0;border-bottom:1px solid var(--line-subtle);vertical-align:middle}
   tr:last-child td{border-bottom:0}
-  .rname{font-weight:550;white-space:nowrap}
-  .cnt{color:var(--dim);font-size:11.5px;margin-left:6px;font-variant-numeric:tabular-nums}
-  .mb{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;width:86px;font-weight:550}
-  .barcell{width:38%}
-  .minibar{height:6px;background:var(--bar);border-radius:3px;overflow:hidden}
-  .minibar span{display:block;height:100%;background:#b9b4aa}
+  .rname{font-family:var(--serif);font-size:14px;color:var(--ink);white-space:nowrap}
+  .cnt{font-family:var(--mono);font-size:10px;color:var(--helper);margin-left:8px;
+    font-variant-numeric:tabular-nums}
+  .mb{text-align:right;white-space:nowrap;width:92px;font-family:var(--mono);font-size:12px;
+    color:var(--ink);font-variant-numeric:tabular-nums}
+  .barcell{width:36%;padding-right:18px}
+  .minibar{height:5px;background:var(--paper-2);border:1px solid var(--line-subtle);overflow:hidden}
+  .minibar span{display:block;height:100%;background:var(--ink);opacity:.72}
   .act{text-align:right;width:104px;white-space:nowrap}
-  button{font:inherit;font-size:12px;padding:5px 12px;border-radius:7px;border:1px solid var(--line);
-    background:#fff;color:var(--ink);cursor:pointer;transition:.15s;white-space:nowrap}
-  button:hover{border-color:var(--accent);color:var(--accent)}
-  button:disabled{opacity:.35;cursor:not-allowed;border-color:var(--line);color:var(--dim)}
-  .tag{font-family:ui-monospace,monospace;font-size:10px;letter-spacing:.08em;color:var(--dim);
-    border:1px solid var(--line);border-radius:4px;padding:1px 5px;margin-left:8px;white-space:nowrap}
-  .tag.warn{color:var(--warn);border-color:#e3c9bb}
-  footer{margin-top:22px;color:var(--dim);font-size:12px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
-  dialog{border:1px solid var(--line);border-radius:14px;padding:24px 26px;max-width:380px;background:#fff}
-  dialog::backdrop{background:rgba(0,0,0,.25)}
-  dialog h3{margin:0 0 10px;font-size:15px}
-  dialog p{margin:0 0 18px;color:var(--dim);font-size:13px;line-height:1.6}
+  button{font-family:var(--sans);font-size:12px;padding:5px 12px;border-radius:3px;
+    border:1px solid var(--line);background:transparent;color:var(--ink);cursor:pointer;
+    transition:background .15s,color .15s,border-color .15s;white-space:nowrap}
+  button:hover{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+  button:disabled{opacity:.3;cursor:not-allowed;background:transparent;color:var(--helper);
+    border-color:var(--line-subtle)}
+  .tag{font-family:var(--mono);font-size:9px;letter-spacing:.1em;color:var(--helper);
+    border:1px solid var(--line);border-radius:2px;padding:1px 5px;margin:0 10px 0 8px;white-space:nowrap}
+  .tag.warn{color:var(--rust);border-color:#d6bfae}
+  footer{margin-top:38px;padding-top:14px;border-top:1px solid var(--line);
+    color:var(--helper);font-size:11.5px;display:flex;justify-content:space-between;
+    gap:20px;flex-wrap:wrap}
+  dialog{border:1px solid var(--line);border-radius:3px;padding:26px 28px;max-width:380px;
+    background:var(--paper);box-shadow:0 24px 60px -30px rgba(10,10,11,.5)}
+  dialog::backdrop{background:rgba(10,10,11,.28)}
+  dialog h3{margin:0 0 10px;font-family:var(--display);font-size:17px;font-weight:600;color:var(--ink)}
+  dialog p{margin:0 0 20px;color:var(--helper);font-size:12.5px;line-height:1.6}
   .row{display:flex;gap:10px;justify-content:flex-end}
-  .danger{background:var(--warn);border-color:var(--warn);color:#fff}
-  .danger:hover{background:#9c4522;color:#fff}
+  .danger{background:var(--rust);border-color:var(--rust);color:#fff}
+  .danger:hover{background:#63321b;border-color:#63321b;color:#fff}
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <h1>调度器 · 内存看板</h1>
+    <div>
+      <div class="eyebrow">Scheduler · Memory</div>
+      <h1>谁在占着内存</h1>
+    </div>
     <div class="stamp" id="stamp">连接中…</div>
   </header>
 
@@ -321,9 +346,9 @@ PAGE = r"""<!DOCTYPE html>
     <div class="meter">
       <div class="track" id="track"></div>
       <div class="legend">
-        <span><i class="dot" style="background:#b9b4aa"></i>已用</span>
-        <span><i class="dot" style="background:#dcd8d0"></i>保留地板（留给系统和你）</span>
-        <span><i class="dot" style="background:#efede8;border:1px solid var(--line)"></i>可分配</span>
+        <span><i class="dot" style="background:var(--ink)"></i>已用</span>
+        <span><i class="dot" style="background:var(--accent-soft)"></i>保留地板（留给系统和你）</span>
+        <span><i class="dot" style="background:var(--paper-2);border:1px solid var(--line-subtle)"></i>可分配</span>
       </div>
     </div>
   </section>
