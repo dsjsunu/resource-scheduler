@@ -633,9 +633,20 @@ def ensure_worker() -> int:
     return int(load_state().get("worker_pid") or proc.pid)
 
 
+def order_key(job: dict):
+    """Dispatch order: manual rank first, then priority and creation time."""
+    rank = job.get("rank")
+    if rank is None:
+        return (1, 0, -int(job.get("priority", 50)), job.get("created", ""))
+    return (0, int(rank), -int(job.get("priority", 50)), job.get("created", ""))
+
+
 def cmd_status(args, types: dict) -> int:
     state = load_state()
-    rows = [j for j in state["jobs"] if j["status"] in ("queued", "running")]
+    # 列表顺序必须和派发顺序一致，否则界面上看到的先后是骗人的
+    rows = sorted([j for j in state["jobs"] if j["status"] in ("queued", "running")],
+                  key=lambda j: (0 if j["status"] == "running" else 1,
+                                 order_key(j) if j["status"] == "queued" else (-1, 0, 0, "")))
     if args.json:
         print(json.dumps({"worker": worker_alive(), "avail_mb": available_mb(),
                           "slots": SLOT_LIMITS, "jobs": rows}, ensure_ascii=False, indent=2))
